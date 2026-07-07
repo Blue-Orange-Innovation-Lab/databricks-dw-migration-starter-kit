@@ -1,0 +1,225 @@
+bundle:
+  name: databricks-dw-migration-starter-kit
+  tags:
+    project: dw-migration
+    framework: lakeflow
+    accelerator: brickbuilder
+    vendor: blue-orange-digital
+
+variables:
+  catalog:
+    description: Unity Catalog catalog name for migration target
+    default: main
+
+  schema:
+    description: Unity Catalog schema name for migration objects
+    default: dw_migration
+
+  warehouse_id:
+    description: Databricks SQL warehouse ID for validation queries
+
+  source_jdbc_url:
+    description: JDBC connection string for the source data warehouse
+
+  source_type:
+    description: "Source platform type: teradata, snowflake, oracle, sqlserver"
+    default: teradata
+
+  model_endpoint:
+    description: Foundation Model API serving endpoint for SQL transpilation
+    default: databricks-dbrx-instruct
+
+  notification_email:
+    description: Email address for pipeline failure notifications
+
+workspace:
+  root_path: /Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+
+resources:
+  jobs:
+    # -----------------------------------------------------------------
+    # Phase 1: Assessment
+    # -----------------------------------------------------------------
+    dw_assessment:
+      name: "[${bundle.target}] DW Migration - Schema Assessment"
+      description: >
+        Connects to the source data warehouse via JDBC, extracts schema metadata,
+        profiles tables, and produces the migration manifest in Unity Catalog.
+      tags:
+        phase: assess
+        component: schema_assessment
+      tasks:
+        - task_key: schema_assessment
+          notebook_task:
+            notebook_path: ../assessment/schema_assessment.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              source_jdbc_url: ${var.source_jdbc_url}
+              source_type: ${var.source_type}
+          existing_cluster_id: ""
+      email_notifications:
+        on_failure:
+          - ${var.notification_email}
+      schedule:
+        quartz_cron_expression: "0 0 6 ? * MON"
+        timezone_id: UTC
+        pause_status: PAUSED
+
+    # -----------------------------------------------------------------
+    # Phase 2: Transpilation
+    # -----------------------------------------------------------------
+    dw_transpilation:
+      name: "[${bundle.target}] DW Migration - SQL Transpilation"
+      description: >
+        Processes the migration manifest and transpiles source SQL to
+        Databricks SQL using the Foundation Model API endpoint.
+      tags:
+        phase: transpile
+        component: sql_transpiler
+      tasks:
+        - task_key: sql_transpilation
+          notebook_task:
+            notebook_path: ../transpilation/sql_transpiler.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              source_type: ${var.source_type}
+              model_endpoint: ${var.model_endpoint}
+          existing_cluster_id: ""
+          depends_on: []
+      email_notifications:
+        on_failure:
+          - ${var.notification_email}
+      schedule:
+        quartz_cron_expression: "0 0 8 ? * MON"
+        timezone_id: UTC
+        pause_status: PAUSED
+
+    # -----------------------------------------------------------------
+    # Phase 3: Validation
+    # -----------------------------------------------------------------
+    dw_validation:
+      name: "[${bundle.target}] DW Migration - Data Validation"
+      description: >
+        Runs the validation harness against source and target data,
+        comparing row counts, checksums, and statistical distributions.
+      tags:
+        phase: validate
+        component: validation_harness
+      tasks:
+        - task_key: run_validation
+          notebook_task:
+            notebook_path: ../validation/validation_harness.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              source_jdbc_url: ${var.source_jdbc_url}
+              source_type: ${var.source_type}
+              warehouse_id: ${var.warehouse_id}
+          existing_cluster_id: ""
+        - task_key: validation_report
+          notebook_task:
+            notebook_path: ../validation/conftest.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+          existing_cluster_id: ""
+          depends_on:
+            - task_key: run_validation
+      email_notifications:
+        on_failure:
+          - ${var.notification_email}
+      schedule:
+        quartz_cron_expression: "0 0 10 ? * *"
+        timezone_id: UTC
+        pause_status: PAUSED
+
+    # -----------------------------------------------------------------
+    # Phase 4: Governance
+    # -----------------------------------------------------------------
+    dw_governance:
+      name: "[${bundle.target}] DW Migration - UC Governance"
+      description: >
+        Maps source data warehouse permissions to Unity Catalog grants,
+        applies data classification tags, and verifies lineage preservation.
+      tags:
+        phase: govern
+        component: uc_governance
+      tasks:
+        - task_key: permission_mapping
+          notebook_task:
+            notebook_path: ../governance/uc_permission_mapper.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              source_jdbc_url: ${var.source_jdbc_url}
+              source_type: ${var.source_type}
+              dry_run: "true"
+          existing_cluster_id: ""
+        - task_key: apply_tags
+          notebook_task:
+            notebook_path: ../governance/uc_permission_mapper.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              tagging_config: ../governance/tagging_schema.yml
+          existing_cluster_id: ""
+          depends_on:
+            - task_key: permission_mapping
+      email_notifications:
+        on_failure:
+          - ${var.notification_email}
+      schedule:
+        quartz_cron_expression: "0 0 12 ? * MON"
+        timezone_id: UTC
+        pause_status: PAUSED
+
+    # -----------------------------------------------------------------
+    # Phase 5: Incremental Sync (Cutover)
+    # -----------------------------------------------------------------
+    dw_incremental_sync:
+      name: "[${bundle.target}] DW Migration - Incremental Sync"
+      description: >
+        Deploys Lakeflow DLT pipelines for incremental synchronization
+        between the source data warehouse and Databricks Lakehouse.
+      tags:
+        phase: cutover
+        component: incremental_sync
+      tasks:
+        - task_key: incremental_sync
+          notebook_task:
+            notebook_path: ../lakeflow_bridge/incremental_sync.py
+            base_parameters:
+              catalog: ${var.catalog}
+              schema: ${var.schema}
+              source_jdbc_url: ${var.source_jdbc_url}
+              source_type: ${var.source_type}
+          existing_cluster_id: ""
+      email_notifications:
+        on_failure:
+          - ${var.notification_email}
+      schedule:
+        quartz_cron_expression: "0 */15 * ? * *"
+        timezone_id: UTC
+        pause_status: PAUSED
+
+targets:
+  dev:
+    mode: development
+    default: true
+    variables:
+      catalog: dev_migration
+      schema: dw_migration
+
+  staging:
+    variables:
+      catalog: staging_migration
+      schema: dw_migration
+
+  prod:
+    variables:
+      catalog: prod_migration
+      schema: dw_migration
+    run_as:
+      service_principal_name: dw-migration-sp

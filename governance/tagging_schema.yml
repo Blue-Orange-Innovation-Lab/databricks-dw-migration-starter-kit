@@ -1,0 +1,80 @@
+# Unity Catalog Tag Schema | DW Migration Starter Kit | Blue Orange Digital
+# Apply via ALTER TABLE SET TAGS or the Databricks REST API.
+tag_schema_version: "1.0"
+
+categories:
+  ownership:
+    description: "Identifies responsible teams and individuals."
+    tags:
+      - name: data_owner
+        type: string
+        required: true
+        example: "finance-team"
+      - name: technical_owner
+        type: string
+        required: true
+        example: "data-platform@blueorangedigital.com"
+      - name: steward
+        type: string
+        required: false
+
+  data_classification:
+    description: "Sensitivity and regulatory classification."
+    tags:
+      - name: sensitivity_level
+        type: enum
+        allowed_values: ["public", "internal", "confidential", "restricted"]
+        required: true
+      - name: pii_flag
+        type: boolean
+        required: true
+      - name: regulatory_scope
+        type: list
+        allowed_values: ["GDPR", "CCPA", "HIPAA", "SOX", "PCI-DSS", "none"]
+        required: false
+
+  migration_metadata:
+    description: "Provenance and status of migrated objects."
+    tags:
+      - name: source_system
+        type: enum
+        allowed_values: ["teradata", "snowflake", "oracle", "sql_server", "netezza", "other"]
+        required: true
+      - name: source_table
+        type: string
+        required: true
+      - name: migration_date
+        type: date
+        required: true
+      - name: migration_status
+        type: enum
+        allowed_values: ["planned", "in_progress", "migrated", "validated", "retired"]
+        required: true
+
+  operational:
+    description: "Runtime and SLA metadata for scheduling."
+    tags:
+      - name: sla_tier
+        type: enum
+        allowed_values: ["platinum", "gold", "silver", "bronze"]
+        required: true
+      - name: refresh_frequency
+        type: enum
+        allowed_values: ["real_time", "hourly", "daily", "weekly", "monthly", "ad_hoc"]
+        required: true
+      - name: retention_days
+        type: integer
+        required: false
+
+  lineage:
+    description: "Upstream/downstream dependency metadata."
+    tags:
+      - name: upstream_source
+        type: string
+        required: false
+      - name: downstream_consumers
+        type: string
+        required: false
+      - name: lineage_verified
+        type: boolean
+        required: false
